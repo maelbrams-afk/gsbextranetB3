@@ -17,9 +17,8 @@
 
 class PdoGsb{           
     
-private static $serveur = 'mysql:host=localhost;port=3308';
-    private static $bdd = 'dbname=gsbextranet;charset=utf8';
-    private static $user = 'gsbextranetAdmin';            
+    // Paramètres de connexion lus dans des variables d'environnement : aucun mot de passe dans le code.
+    //   GSB_DB_PASSWORD (obligatoire) ; GSB_DB_HOST, GSB_DB_PORT, GSB_DB_NAME, GSB_DB_USER (facultatives)
     private static $monPdo;
     private static $monPdoGsb = null;
 /**
@@ -27,18 +26,36 @@ private static $serveur = 'mysql:host=localhost;port=3308';
  * pour toutes les méthodes de la classe
  */            
     private function __construct(){
-        $mdp = getenv('GSB_DB_PASSWORD');
-        if ($mdp === false || $mdp === '') {
+        $motDePasse = PdoGsb::configuration('GSB_DB_PASSWORD');
+        if ($motDePasse === null) {
             throw new RuntimeException('La variable GSB_DB_PASSWORD doit être configurée.');
         }
-
+        $dsn = 'mysql:host=' . PdoGsb::configuration('GSB_DB_HOST', 'localhost')
+             . ';port=' . PdoGsb::configuration('GSB_DB_PORT', '3308')
+             . ';dbname=' . PdoGsb::configuration('GSB_DB_NAME', 'gsbextranet')
+             . ';charset=utf8';
         PdoGsb::$monPdo = new PDO(
-            PdoGsb::$serveur.';'.PdoGsb::$bdd,
-            PdoGsb::$user,
-            $mdp,
+            $dsn,
+            PdoGsb::configuration('GSB_DB_USER', 'gsbextranetAdmin'),
+            $motDePasse,
             array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION)
         );
         PdoGsb::$monPdo->query("SET CHARACTER SET utf8");
+    }
+
+    /**
+     * Lit un paramètre de configuration dans l'environnement du serveur
+     * (export dans /etc/apache2/envvars, SetEnv Apache ou variable système).
+     * @param string $nom nom de la variable
+     * @param string|null $defaut valeur si la variable n'existe pas
+     * @return string|null
+     */
+    private static function configuration($nom, $defaut = null){
+        $valeur = getenv($nom);
+        if ($valeur === false || $valeur === '') {
+            $valeur = isset($_SERVER[$nom]) ? $_SERVER[$nom] : null;
+        }
+        return ($valeur === null || $valeur === '') ? $defaut : $valeur;
     }
 
     public function __destruct(){
@@ -159,7 +176,7 @@ private static $serveur = 'mysql:host=localhost;port=3308';
 
     public function listeProduits() {
         $statement = PdoGsb::$monPdo->query(
-            "SELECT id, nom, objectif, information, effetIndesirable
+            "SELECT id, nom, reference, image, objectif, information, effetIndesirable
             FROM produit
             WHERE actif = 1
             ORDER BY nom"
@@ -169,7 +186,7 @@ private static $serveur = 'mysql:host=localhost;port=3308';
 
     public function donneProduit($idProduit) {
         $statement = PdoGsb::$monPdo->prepare(
-            "SELECT id, nom, objectif, information, effetIndesirable
+            "SELECT id, nom, reference, image, objectif, information, effetIndesirable
             FROM produit
             WHERE id = :id AND actif = 1"
         );
@@ -178,13 +195,15 @@ private static $serveur = 'mysql:host=localhost;port=3308';
         return $statement->fetch(PDO::FETCH_ASSOC);
     }
 
-    public function ajouterProduit($nom, $objectif, $information, $effetIndesirable) {
+    public function ajouterProduit($nom, $reference, $objectif, $information, $effetIndesirable, $image = null) {
         $statement = PdoGsb::$monPdo->prepare(
-            "INSERT INTO produit (nom, objectif, information, effetIndesirable)
-            VALUES (:nom, :objectif, :information, :effetIndesirable)"
+            "INSERT INTO produit (nom, reference, image, objectif, information, effetIndesirable)
+            VALUES (:nom, :reference, :image, :objectif, :information, :effetIndesirable)"
         );
         $statement->execute(array(
             ':nom' => $nom,
+            ':reference' => $reference,
+            ':image' => $image,
             ':objectif' => $objectif,
             ':information' => $information,
             ':effetIndesirable' => $effetIndesirable
@@ -192,16 +211,19 @@ private static $serveur = 'mysql:host=localhost;port=3308';
         return PdoGsb::$monPdo->lastInsertId();
     }
 
-    public function modifierProduit($idProduit, $nom, $objectif, $information, $effetIndesirable) {
+    public function modifierProduit($idProduit, $nom, $reference, $objectif, $information, $effetIndesirable, $image) {
         $statement = PdoGsb::$monPdo->prepare(
             "UPDATE produit
-            SET nom = :nom, objectif = :objectif, information = :information,
+            SET nom = :nom, reference = :reference, image = :image,
+                objectif = :objectif, information = :information,
                 effetIndesirable = :effetIndesirable
             WHERE id = :id"
         );
         return $statement->execute(array(
             ':id' => $idProduit,
             ':nom' => $nom,
+            ':reference' => $reference,
+            ':image' => $image,
             ':objectif' => $objectif,
             ':information' => $information,
             ':effetIndesirable' => $effetIndesirable
@@ -243,11 +265,11 @@ private static $serveur = 'mysql:host=localhost;port=3308';
         ));
     }
 
-    public function ajouterProduitEtTracer($nom, $objectif, $information, $effetIndesirable, $idMedecin, $adresseIp) {
+    public function ajouterProduitEtTracer($nom, $reference, $objectif, $information, $effetIndesirable, $idMedecin, $adresseIp, $image = null) {
         $pdo = PdoGsb::$monPdo;
         $pdo->beginTransaction();
         try {
-            $idProduit = $this->ajouterProduit($nom, $objectif, $information, $effetIndesirable);
+            $idProduit = $this->ajouterProduit($nom, $reference, $objectif, $information, $effetIndesirable, $image);
             $this->enregistrerOperationProduit($idMedecin, 'creation', $idProduit, $nom, $adresseIp);
             $pdo->commit();
             return $idProduit;
@@ -257,11 +279,11 @@ private static $serveur = 'mysql:host=localhost;port=3308';
         }
     }
 
-    public function modifierProduitEtTracer($idProduit, $nom, $objectif, $information, $effetIndesirable, $idMedecin, $adresseIp) {
+    public function modifierProduitEtTracer($idProduit, $nom, $reference, $objectif, $information, $effetIndesirable, $idMedecin, $adresseIp, $image) {
         $pdo = PdoGsb::$monPdo;
         $pdo->beginTransaction();
         try {
-            $this->modifierProduit($idProduit, $nom, $objectif, $information, $effetIndesirable);
+            $this->modifierProduit($idProduit, $nom, $reference, $objectif, $information, $effetIndesirable, $image);
             $this->enregistrerOperationProduit($idMedecin, 'modification', $idProduit, $nom, $adresseIp);
             $pdo->commit();
         } catch (Exception $e) {
@@ -283,34 +305,82 @@ private static $serveur = 'mysql:host=localhost;port=3308';
         }
     }
 
-    public function donneStatistiquesProduits() {
-        $totaux = PdoGsb::$monPdo->query(
+    public function donneStatistiquesProduits($dateDebut = null, $dateFin = null) {
+        $conditions = array();
+        $parametres = array();
+        if ($dateDebut !== null) {
+            $conditions[] = 'dateConsultation >= :dateDebut';
+            $parametres[':dateDebut'] = $dateDebut . ' 00:00:00';
+        }
+        if ($dateFin !== null) {
+            $conditions[] = 'dateConsultation < DATE_ADD(:dateFin, INTERVAL 1 DAY)';
+            $parametres[':dateFin'] = $dateFin;
+        }
+        $filtre = count($conditions) > 0 ? ' WHERE ' . implode(' AND ', $conditions) : '';
+
+        $statement = PdoGsb::$monPdo->prepare(
             "SELECT COUNT(*) AS nombreConsultations,
                 COUNT(DISTINCT idMedecin) AS nombreMedecins
-            FROM consultation_produit"
-        )->fetch(PDO::FETCH_ASSOC);
+            FROM consultation_produit" . $filtre
+        );
+        $statement->execute($parametres);
+        $totaux = $statement->fetch(PDO::FETCH_ASSOC);
 
-        $produits = PdoGsb::$monPdo->query(
+        $statement = PdoGsb::$monPdo->prepare(
             "SELECT nomProduit, COUNT(*) AS nombreConsultations
             FROM consultation_produit
+            " . $filtre . "
             GROUP BY idProduit, nomProduit
             ORDER BY nombreConsultations DESC, nomProduit
             LIMIT 10"
-        )->fetchAll(PDO::FETCH_ASSOC);
+        );
+        $statement->execute($parametres);
+        $produits = $statement->fetchAll(PDO::FETCH_ASSOC);
+
+        $statement = PdoGsb::$monPdo->prepare(
+            "SELECT DATE(dateConsultation) AS jour, COUNT(*) AS nombreConsultations
+            FROM consultation_produit" . $filtre . "
+            GROUP BY DATE(dateConsultation)
+            ORDER BY jour"
+        );
+        $statement->execute($parametres);
+        $evolution = $statement->fetchAll(PDO::FETCH_ASSOC);
 
         return array(
             'totaux' => $totaux,
-            'produits' => $produits
+            'produits' => $produits,
+            'evolution' => $evolution
         );
     }
 
-    public function donneOperationsProduits() {
-        $statement = PdoGsb::$monPdo->query(
+    public function donneOperationsProduits($filtre = array()) {
+        $conditions = array();
+        $parametres = array();
+        if (isset($filtre['compte']) && $filtre['compte'] !== '') {
+            $conditions[] = 'compte LIKE :compte';
+            $parametres[':compte'] = '%' . $filtre['compte'] . '%';
+        }
+        if (isset($filtre['action']) && in_array($filtre['action'], array('creation', 'modification', 'suppression'), true)) {
+            $conditions[] = 'action = :action';
+            $parametres[':action'] = $filtre['action'];
+        }
+        if (isset($filtre['dateDebut']) && $filtre['dateDebut'] !== '') {
+            $conditions[] = 'dateOperation >= :dateDebut';
+            $parametres[':dateDebut'] = $filtre['dateDebut'] . ' 00:00:00';
+        }
+        if (isset($filtre['dateFin']) && $filtre['dateFin'] !== '') {
+            $conditions[] = 'dateOperation < DATE_ADD(:dateFin, INTERVAL 1 DAY)';
+            $parametres[':dateFin'] = $filtre['dateFin'];
+        }
+        $where = count($conditions) > 0 ? ' WHERE ' . implode(' AND ', $conditions) : '';
+        $statement = PdoGsb::$monPdo->prepare(
             "SELECT compte, action, nomProduit, adresseIp, dateOperation
             FROM journal_operation
+            " . $where . "
             ORDER BY dateOperation DESC
             LIMIT 100"
         );
+        $statement->execute($parametres);
         return $statement->fetchAll(PDO::FETCH_ASSOC);
     }
 
@@ -352,15 +422,15 @@ private static $serveur = 'mysql:host=localhost;port=3308';
      * @return bool vrai si le code est correct et encore valable
      */
     public function verifieCodeA2f($idMedecin, $code) {
-        $verif = PdoGsb::$monPdo->prepare(
+        $st = PdoGsb::$monPdo->prepare(
             "SELECT COUNT(*) FROM medecin
              WHERE id = :id AND codeA2f = :code
              AND dateCodeA2f >= DATE_SUB(NOW(), INTERVAL 1 MINUTE)"
         );
-        $verif->bindValue(':id', $idMedecin, PDO::PARAM_INT);
-        $verif->bindValue(':code', $code, PDO::PARAM_STR);
-        $verif->execute();
-        return $verif->fetchColumn() > 0;
+        $st->bindValue(':id', $idMedecin, PDO::PARAM_INT);
+        $st->bindValue(':code', $code, PDO::PARAM_STR);
+        $st->execute();
+        return $st->fetchColumn() > 0;
     }
 
     /**
@@ -374,6 +444,25 @@ private static $serveur = 'mysql:host=localhost;port=3308';
         );
         $st->bindValue(':id', $idMedecin, PDO::PARAM_INT);
         return $st->execute();
+    }
+
+    /**
+     * Portabilité - Données personnelles d'un médecin (contenu de la table medecin)
+     * SAUF l'id, le hash du mot de passe et les données d'authentification 2FA.
+     * La liste des colonnes est explicite (pas de SELECT *) : une colonne ajoutée
+     * plus tard à la table ne sera jamais exportée par erreur.
+     * @param int $idMedecin
+     * @return array|false
+     */
+    public function donneDonneesPortabilite($idMedecin) {
+        $st = PdoGsb::$monPdo->prepare(
+            "SELECT nom, prenom, telephone, mail, dateNaissance, dateCreation,
+                    rpps, token, dateDiplome, sport, dateConsentement, role
+             FROM medecin WHERE id = :id"
+        );
+        $st->bindValue(':id', $idMedecin, PDO::PARAM_INT);
+        $st->execute();
+        return $st->fetch(PDO::FETCH_ASSOC);
     }
 }
 ?>

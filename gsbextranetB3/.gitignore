@@ -1,0 +1,7 @@
+# Données personnelles exportées (droit à la portabilité) : ne jamais versionner
+portabilite/*.json
+
+# Images de produits téléversées depuis l'application
+images/produits/*
+!images/produits/.htaccess
+!images/produits/.gitkeep

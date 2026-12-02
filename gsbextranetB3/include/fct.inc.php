@@ -21,12 +21,6 @@ function connecter($id, $nom, $prenom, $role = 'medecin'){
 	$_SESSION['nom'] = $nom;
 	$_SESSION['prenom'] = $prenom;
 	$_SESSION['role'] = $role;
-	$_SESSION['mail'] = $_SESSION['mail'] ?? ($_SESSION['a2f_mail'] ?? '');
-
-	if (!empty($_SESSION['mail'])) {
-		$_SESSION['jwt'] = genererJetonUtilisateur((int) $id, $_SESSION['mail'], $role, 3600);
-		$_SESSION['jwt_exp'] = time() + 3600;
-	}
 }
 
 function estAdmin(){
@@ -50,137 +44,11 @@ function verifierJetonCsrf($jeton){
 		&& hash_equals($_SESSION['jetonCsrf'], $jeton);
 }
 
-if (!defined('JWT_SECRET')) {
-    $jwtSecret = getenv('GSB_JWT_SECRET');
-    if ($jwtSecret === false || $jwtSecret === '') {
-        throw new RuntimeException('La variable GSB_JWT_SECRET doit être configurée.');
+function estDateIsoValide($date) {
+    if (!is_string($date) || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $date, $parties)) {
+        return false;
     }
-    define('JWT_SECRET', $jwtSecret);
-}
-
-/**
- * Génère un JWT utilisateur avec le rôle et le mail du médecin
- *
- * @param int $id
- * @param string $email
- * @param string $role
- * @param int $validitySeconds
- * @return string
- */
-function genererJetonUtilisateur($id, $email, $role, $validitySeconds = 3600) {
-    $jwt = new JWT();
-    $payload = array(
-        'user_id' => (int) $id,
-        'email' => $email,
-        'role' => $role,
-        'roles' => array($role),
-    );
-
-    return $jwt->generate(
-        array('typ' => 'JWT', 'alg' => 'HS256'),
-        $payload,
-        JWT_SECRET,
-        (int) $validitySeconds
-    );
-}
-
-/**
- * Génère un JWT spécifique pour un compte administrateur.
- */
-function genererJetonAdmin($id, $email, $validitySeconds = 3600) {
-    return genererJetonUtilisateur($id, $email, 'admin', $validitySeconds);
-}
-
-class JWT
-{
-    /**
-     * Génération JWT
-     * @param array $header Header du token
-     * @param array $payload Payload du Token
-     * @param string $secret Clé secrète
-     * @param int $validity Durée de validité (en secondes)
-     * @return string Token
-     */
-    public function generate(array $header, array $payload, string $secret, int $validity = 86400): string
-    {
-        if ($validity > 0) {
-            $now = new DateTime();
-            $payload['iat'] = $now->getTimestamp();
-            $payload['exp'] = $now->getTimestamp() + $validity;
-        }
-
-        $base64Header = $this->base64UrlEncode(json_encode($header));
-        $base64Payload = $this->base64UrlEncode(json_encode($payload));
-        $signature = hash_hmac('sha256', $base64Header . '.' . $base64Payload, base64_encode($secret), true);
-        $base64Signature = $this->base64UrlEncode($signature);
-
-        return $base64Header . '.' . $base64Payload . '.' . $base64Signature;
-    }
-
-    /**
-     * Vérification du token
-     * @param string $token Token à vérifier
-     * @param string $secret Clé secrète
-     * @return bool Vérifié ou non
-     */
-    public function check(string $token, string $secret): bool
-    {
-        $header = $this->getHeader($token);
-        $payload = $this->getPayload($token);
-        $verifToken = $this->generate($header, $payload, $secret, 0);
-
-        return $token === $verifToken;
-    }
-
-    public function getHeader(string $token)
-    {
-        $array = explode('.', $token);
-        if (count($array) !== 3) {
-            return array();
-        }
-
-        return json_decode($this->base64UrlDecode($array[0]), true) ?: array();
-    }
-
-    public function getPayload(string $token)
-    {
-        $array = explode('.', $token);
-        if (count($array) !== 3) {
-            return array();
-        }
-
-        return json_decode($this->base64UrlDecode($array[1]), true) ?: array();
-    }
-
-    public function isExpired(string $token): bool
-    {
-        $payload = $this->getPayload($token);
-        if (!isset($payload['exp'])) {
-            return false;
-        }
-
-        return $payload['exp'] < time();
-    }
-
-    public function isValid(string $token): bool
-    {
-        return preg_match('/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/', $token) === 1;
-    }
-
-    private function base64UrlEncode(string $value): string
-    {
-        return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
-    }
-
-    private function base64UrlDecode(string $value): string
-    {
-        $remainder = strlen($value) % 4;
-        if ($remainder > 0) {
-            $value .= str_repeat('=', 4 - $remainder);
-        }
-
-        return base64_decode(strtr($value, '-_', '+/'));
-    }
+    return checkdate((int)$parties[2], (int)$parties[3], (int)$parties[1]);
 }
 
 /* gestion des erreurs*/
@@ -283,6 +151,91 @@ function envoieCodeA2f($code, $mail) {
              . "Si vous n'êtes pas à l'origine de cette connexion, ignorez ce message.";
     $entetes = "From: no-reply@gsb.fr\r\nContent-Type: text/plain; charset=UTF-8";
     return mail($mail, $sujet, $message, $entetes);
+}
+
+/**
+ * Vérifie qu'une image de produit est un JPG ou PNG de 2 Mo maximum.
+ * L'absence de nouveau fichier est acceptée pour conserver l'image actuelle.
+ * @param array $fichier élément de $_FILES
+ * @return string message d'erreur, ou chaîne vide si le fichier est valide
+ */
+function erreurImageProduit($fichier) {
+    if (!is_array($fichier) || !isset($fichier['error'])) {
+        return "Le fichier envoyé est invalide.";
+    }
+    if ($fichier['error'] === UPLOAD_ERR_NO_FILE) {
+        return '';
+    }
+    if ($fichier['error'] !== UPLOAD_ERR_OK || empty($fichier['tmp_name'])) {
+        return "Le téléversement de l'image a échoué.";
+    }
+
+    $taille = filesize($fichier['tmp_name']);
+    if ($taille === false || $taille === 0 || $taille > 2 * 1024 * 1024) {
+        return "L'image ne doit pas dépasser 2 Mo.";
+    }
+
+    $informations = @getimagesize($fichier['tmp_name']);
+    if ($informations === false) {
+        return "Le fichier choisi n'est pas une image valide.";
+    }
+
+    $mime = finfo_open(FILEINFO_MIME_TYPE);
+    if ($mime === false) {
+        throw new RuntimeException("La vérification du type d'image n'est pas disponible.");
+    }
+    $type = finfo_file($mime, $fichier['tmp_name']);
+    finfo_close($mime);
+
+    $typesAutorises = array(
+        'image/jpeg' => IMAGETYPE_JPEG,
+        'image/png' => IMAGETYPE_PNG
+    );
+    if (!isset($typesAutorises[$type]) || $informations[2] !== $typesAutorises[$type]) {
+        return "Seules les images JPG et PNG sont acceptées.";
+    }
+
+    return '';
+}
+
+/**
+ * Enregistre l'image sous un nom généré par le serveur.
+ * @param array $fichier élément de $_FILES
+ * @return string|null chemin relatif à enregistrer, ou NULL si aucune image
+ */
+function enregistrerImageProduit($fichier) {
+    if ($fichier['error'] === UPLOAD_ERR_NO_FILE) {
+        return null;
+    }
+
+    $erreur = erreurImageProduit($fichier);
+    if ($erreur !== '') {
+        throw new InvalidArgumentException($erreur);
+    }
+
+    $informations = getimagesize($fichier['tmp_name']);
+    $extension = $informations[2] === IMAGETYPE_JPEG ? 'jpg' : 'png';
+    $nomFichier = bin2hex(random_bytes(16)) . '.' . $extension;
+    $chemin = 'images/produits/' . $nomFichier;
+    $destination = __DIR__ . '/../' . $chemin;
+
+    if (!move_uploaded_file($fichier['tmp_name'], $destination)) {
+        throw new RuntimeException("L'image n'a pas pu être enregistrée.");
+    }
+    return $chemin;
+}
+
+function supprimerImageProduit($chemin) {
+    if (!is_string($chemin)
+        || !preg_match('~^images/produits/[a-f0-9]{32}\.(jpg|png)$~', $chemin)
+    ) {
+        return;
+    }
+
+    $fichier = __DIR__ . '/../' . $chemin;
+    if (is_file($fichier) && !unlink($fichier)) {
+        error_log("Impossible de supprimer l'ancienne image produit : " . $chemin);
+    }
 }
 
 ?>

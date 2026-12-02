@@ -106,6 +106,8 @@ DROP TABLE IF EXISTS `produit`;
 CREATE TABLE IF NOT EXISTS `produit` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `nom` varchar(60) NOT NULL,
+  `reference` varchar(60) DEFAULT NULL,
+  `image` varchar(255) DEFAULT NULL,
   `objectif` mediumtext NOT NULL,
   `information` mediumtext NOT NULL,
   `effetIndesirable` mediumtext NOT NULL,
